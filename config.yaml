@@ -1,0 +1,186 @@
+database:
+  host: "localhost"
+  port: 3306
+  user: "root"
+  password: ""
+  database: "ecommerce"
+
+proxy:
+  host: "0.0.0.0"
+  port: 8080
+
+# ==================== 敏感表分级配置 ====================
+security:
+  # 敏感表分级（三级）
+  table_sensitivity:
+    high:      # 高级敏感表
+      - "users"
+
+
+    medium:    # 中级敏感表
+      - "orders"
+
+    low:       # 低级敏感表
+      - "products"
+      - "payments"
+
+  # 敏感列屏蔽配置
+  sensitive_columns:
+    users: ["id_card", "password_hash", "phone", "real_name", "email"]
+    payments: ["card_number", "cvv", "card_holder", "bank_account"]
+    orders: ["customer_phone", "customer_address"]
+
+  # 高危关键词
+  high_risk_keywords:
+    - "UNION SELECT"
+    - "1=1"
+    - "OR 1=1"
+    - "INTO OUTFILE"
+    - "LOAD_FILE"
+    - "DROP TABLE"
+    - "TRUNCATE"
+    - "DELETE FROM"
+
+  # 跨敏感表组合
+  critical_table_combinations:
+    - ["users", "payments"]
+    - ["users", "orders"]
+
+
+  blacklist_ttl: 10
+
+# ==================== 风险评分系统 ====================
+risk_scoring:
+  # 风险等级阈值（三级）
+  risk_thresholds:
+    low: 0      # 0-3分: 低风险
+    medium: 4   # 4-7分: 中风险
+    high: 8     # 8分以上: 高风险
+
+  # 风险因子权重
+  risk_factors:
+    sql_type_scores:
+      SELECT: 1
+      INSERT: 3
+      UPDATE: 4
+      DELETE: 5
+      DROP: 8
+      TRUNCATE: 7
+
+    keyword_score: 2           # 每个高危关键词
+    tautology_score: 3         # 恒等条件(1=1)
+    or_injection_score: 2      # OR注入
+    comment_bypass_score: 1    # 注释绕过
+    cross_table_score: 3       # 跨敏感表
+    no_where_score: 4          # 无WHERE条件
+    large_query_score: 1       # 大批量查询
+
+   # 大批量查询检测配置
+    batch_query:
+      threshold_rows: 50     # 单次查询超过10万行告警
+      burst_window_seconds: 1    # 检测窗口60秒
+      burst_threshold: 3          # 窗口内3次大批量查询触发告警
+      max_total_rows: 10      # 单次查询最大返回行数
+      growth_threshold: 10        # 行数增长超过10倍告警
+
+    # 敏感表访问风险（三级）
+    sensitive_table_scores:
+      high: 8
+      medium: 4
+      low: 1
+
+    data_exfiltration:
+      enabled: true
+      union_threshold: 50           # UNION查询返回超过1000行告警
+      multi_table_threshold: 3        # 多表无条件JOIN告警
+      pagination_traversal: true      # 检测分页遍历
+      pagination_window_seconds: 30   # 分页检测窗口
+      pagination_threshold: 5         # 窗口内5次分页查询告警
+
+# ==================== 分级联动动作（三级+统一邮件告警）====================
+risk_actions:
+  low:
+    action: "allow"           # 允许执行
+    alert: false              # 不告警
+    log_level: "INFO"         # 日志级别
+    blacklist: false          # 不加入黑名单
+    rewrite: false            # 不改写SQL
+    rate_limit: 7       # 无限流
+
+  medium:
+    action: "allow"           # 阻断
+    alert: true               # 邮件告警
+    log_level: "WARNING"
+    blacklist: false
+    rewrite: true             # 改写SQL
+    rate_limit: 5           # 限制10次/秒
+
+  high:
+    action: "block"           # 阻断
+    alert: true               # 邮件告警
+    log_level: "ERROR"
+    blacklist: true           # 加入黑名单
+    blacklist_duration: 10   # 5分钟
+    rewrite: true
+    rate_limit: 3
+
+# ==================== 告警配置（统一邮件）====================
+alert:
+  enabled: true
+  email:
+    smtp_server: "smtp.qq.com"
+    smtp_port: 587
+    from_email: "3763521501@qq.com"
+    from_password: "oyxcjqsznnzhcedf"
+    to_emails:
+      - "3763521501@qq.com"
+
+  # 邮件告警模板
+  email_templates:
+    low:
+      subject: "[SQL防火墙-低风险] {title}"
+      enabled: false
+    medium:
+      subject: "[SQL防火墙-中风险] {title}"
+      enabled: true
+    high:
+      subject: "[SQL防火墙-高风险] {title}"
+      enabled: true
+
+# ==================== 响应检测配置 ====================
+response_inspection:
+  enabled: true
+
+  # 数据越权检测
+  ownership_check:
+    enabled: true
+    tenant_columns: ["merchant_id", "tenant_id", "store_id"]
+    user_columns: ["user_id", "uid", "creator_id"]
+
+  # 敏感数据泄露阈值
+  leakage_thresholds:
+    max_rows_per_query: 100
+    max_sensitive_rows: 50
+    max_phone_numbers: 50
+    max_id_cards: 50
+    max_card_numbers : 50
+
+  # 脱敏规则
+  masking:
+    enabled: true
+    privileged_roles: ["admin", "finance", "auditor"]
+
+    rules:
+      phone:
+        pattern: '(\d{3})\d{4}(\d{4})'      # 单引号
+        replacement: '\1****\2'
+      id_card:
+        pattern: '(\d{6})\d{8}(\d{4})'      # 单引号
+        replacement: '\1********\2'
+      email:
+        pattern: '(\w{3})\w+(@\w+\.\w+)'    # 单引号
+        replacement: '\1***\2'
+
+audit:
+  log_file: "firewall.log"
+  max_size_mb: 100
